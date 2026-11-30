@@ -101,3 +101,30 @@ func (i overlayFileInfo) Mode() iofs.FileMode { return 0o644 }
 func (i overlayFileInfo) ModTime() time.Time  { return time.Time{} }
 func (i overlayFileInfo) IsDir() bool         { return false }
 func (i overlayFileInfo) Sys() any            { return nil }
+
+// newLibFS returns a file system that reads the files of *files, by path,
+// from the map and the other files from fs. The map is read on each call,
+// so it can be set after the file system is made, before the program
+// reads its lib files.
+func newLibFS(fs vfs.FS, files *map[string]string) vfs.FS {
+	return wrapvfs.Wrap(fs, wrapvfs.Replacements{
+		FileExists: func(path string) bool {
+			if _, ok := (*files)[path]; ok {
+				return true
+			}
+			return fs.FileExists(path)
+		},
+		ReadFile: func(path string) (string, bool) {
+			if text, ok := (*files)[path]; ok {
+				return text, true
+			}
+			return fs.ReadFile(path)
+		},
+		Stat: func(path string) vfs.FileInfo {
+			if text, ok := (*files)[path]; ok {
+				return overlayFileInfo{name: tspath.GetBaseFileName(path), size: int64(len(text))}
+			}
+			return fs.Stat(path)
+		},
+	})
+}

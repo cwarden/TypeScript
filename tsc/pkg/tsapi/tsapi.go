@@ -53,17 +53,19 @@ type (
 
 // Type checker types.
 type (
-	Checker         = checker.Checker
-	Type            = checker.Type
-	TypeFlags       = checker.TypeFlags
-	ObjectFlags     = checker.ObjectFlags
-	Signature       = checker.Signature
-	SignatureKind   = checker.SignatureKind
-	SignatureFlags  = checker.SignatureFlags
-	IndexInfo       = checker.IndexInfo
-	ContextFlags    = checker.ContextFlags
-	TypeFormatFlags = checker.TypeFormatFlags
-	TypePredicate   = checker.TypePredicate
+	Checker           = checker.Checker
+	Type              = checker.Type
+	TypeFlags         = checker.TypeFlags
+	ObjectFlags       = checker.ObjectFlags
+	Signature         = checker.Signature
+	SignatureKind     = checker.SignatureKind
+	SignatureFlags    = checker.SignatureFlags
+	IndexInfo         = checker.IndexInfo
+	ContextFlags      = checker.ContextFlags
+	TypeFormatFlags   = checker.TypeFormatFlags
+	TypePredicate     = checker.TypePredicate
+	TypePredicateKind = checker.TypePredicateKind
+	ElementFlags      = checker.ElementFlags
 )
 
 // CompilerOptions are the compiler options of a program.
@@ -101,6 +103,12 @@ type ProgramOptions struct {
 	// AdjustOptions, if not nil, may change the compiler options read from
 	// the configuration before the program is built.
 	AdjustOptions func(*CompilerOptions)
+	// LibFiles, if not nil, is called with the program's final compiler
+	// options and returns the texts, by file name such as "lib.es5.d.ts",
+	// that replace bundled lib files of the same names in this program.
+	// The files keep their bundled paths, so they are default lib files
+	// and /// <reference lib="..."/> directives load them.
+	LibFiles func(options *CompilerOptions) map[string]string
 }
 
 // Program is a TypeScript program.
@@ -120,6 +128,10 @@ func NewProgram(options ProgramOptions) (*Program, []*Diagnostic) {
 		fs = newOverlayFS(fs, options.Files)
 	}
 	fs = bundled.WrapFS(cachedvfs.From(fs))
+	var libFiles map[string]string
+	if options.LibFiles != nil {
+		fs = newLibFS(fs, &libFiles)
+	}
 	configFile := tspath.NormalizePath(options.ConfigFile)
 	cwd := options.CurrentDirectory
 	if cwd == "" {
@@ -143,6 +155,13 @@ func NewProgram(options ProgramOptions) (*Program, []*Diagnostic) {
 		options.AdjustOptions(compilerOptions)
 	}
 	config.SetCompilerOptions(compilerOptions)
+	if options.LibFiles != nil {
+		replaced := options.LibFiles(compilerOptions)
+		libFiles = make(map[string]string, len(replaced))
+		for name, text := range replaced {
+			libFiles[bundled.LibPath()+"/"+name] = text
+		}
+	}
 	singleThreaded := core.TSUnknown
 	if options.SingleThreaded {
 		singleThreaded = core.TSTrue
@@ -187,10 +206,36 @@ func (p *Program) SourceFile(fileName string) *SourceFile {
 	return p.program.GetSourceFile(tspath.NormalizePath(fileName))
 }
 
-// IsSourceFileDefaultLibrary reports whether a file is one of the lib
-// files that the compiler options select.
+// IsSourceFileDefaultLibrary is TypeScript 5's
+// program.isSourceFileDefaultLibrary: a declaration file that has a
+// /// <reference no-default-lib="true"/> directive, or, without noLib, one
+// of the lib files that the program loaded. TypeScript 7's program counts
+// only the lib files it loaded.
 func (p *Program) IsSourceFileDefaultLibrary(file *SourceFile) bool {
+	if !file.IsDeclarationFile {
+		return false
+	}
+	if hasNoDefaultLib(file) {
+		return true
+	}
+	if p.CompilerOptions().NoLib == TSTrue {
+		return false
+	}
 	return p.program.IsSourceFileDefaultLibrary(file.Path())
+}
+
+// hasNoDefaultLib is TypeScript 5's SourceFile.hasNoDefaultLib, which
+// TypeScript 7's parser does not record.
+func hasNoDefaultLib(file *SourceFile) bool {
+	for _, pragma := range file.Pragmas {
+		if pragma.Name != "reference" {
+			continue
+		}
+		if arg, ok := pragma.Args["no-default-lib"]; ok && arg.Value == "true" {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSourceFileFromExternalLibrary reports whether a file was found by

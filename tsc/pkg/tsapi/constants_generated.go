@@ -777,3 +777,24 @@ const (
 	TypeFormatFlagsInTypeAlias                         = checker.TypeFormatFlagsInTypeAlias
 	TypeFormatFlagsNodeBuilderFlagsMask                = checker.TypeFormatFlagsNodeBuilderFlagsMask
 )
+
+// ElementFlags constants of checker.ElementFlags.
+const (
+	ElementFlagsNone        = checker.ElementFlagsNone
+	ElementFlagsRequired    = checker.ElementFlagsRequired
+	ElementFlagsOptional    = checker.ElementFlagsOptional
+	ElementFlagsRest        = checker.ElementFlagsRest
+	ElementFlagsVariadic    = checker.ElementFlagsVariadic
+	ElementFlagsFixed       = checker.ElementFlagsFixed
+	ElementFlagsVariable    = checker.ElementFlagsVariable
+	ElementFlagsNonRequired = checker.ElementFlagsNonRequired
+	ElementFlagsNonRest     = checker.ElementFlagsNonRest
+)
+
+// TypePredicateKind constants of checker.TypePredicateKind.
+const (
+	TypePredicateKindThis              = checker.TypePredicateKindThis
+	TypePredicateKindIdentifier        = checker.TypePredicateKindIdentifier
+	TypePredicateKindAssertsThis       = checker.TypePredicateKindAssertsThis
+	TypePredicateKindAssertsIdentifier = checker.TypePredicateKindAssertsIdentifier
+)

@@ -35,6 +35,8 @@ var sources = []source{
 	{"checker", "checker/types.go", "SignatureFlags"},
 	{"checker", "checker/types.go", "ContextFlags"},
 	{"checker", "checker/types.go", "TypeFormatFlags"},
+	{"checker", "checker/types.go", "ElementFlags"},
+	{"checker", "checker/types.go", "TypePredicateKind"},
 }
 
 func main() {

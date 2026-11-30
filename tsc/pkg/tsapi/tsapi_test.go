@@ -232,3 +232,165 @@ func TestNewProgram_applies_AdjustOptions_to_the_configured_options(t *testing.T
 		t.Errorf("strict false: %s", got)
 	}
 }
+
+func TestChecker_gives_awaited_types_and_tuple_element_flags(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json": `{"compilerOptions": {"strict": true, "lib": ["es2022"]}, "include": ["a.ts"]}`,
+		"a.ts":          "declare const p: Promise<Promise<number>>;\ndeclare const n: number;\ndeclare const fixed: [string, number];\ndeclare const rest: [string, ...number[]];\n",
+	})
+	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: dir + "/tsconfig.json"})
+	if program == nil {
+		t.Fatalf("no program: %v", diags)
+	}
+	file := program.SourceFile(dir + "/a.ts")
+	c, release := program.Checker(file)
+	defer release()
+	typeOf := func(name string) *tsapi.Type {
+		return c.GetTypeAtLocation(find(file, tsapi.KindIdentifier, name))
+	}
+	if got := c.TypeToString(c.GetAwaitedType(typeOf("p"))); got != "number" {
+		t.Errorf("awaited type of p: %s", got)
+	}
+	if got := c.GetAwaitedType(typeOf("n")); got != typeOf("n") {
+		t.Errorf("awaited type of n: %s", c.TypeToString(got))
+	}
+	combined := func(name string) tsapi.ElementFlags {
+		var flags tsapi.ElementFlags
+		for _, f := range typeOf(name).Target().AsTupleType().ElementFlags() {
+			flags |= f
+		}
+		return flags
+	}
+	if combined("fixed")&tsapi.ElementFlagsVariable != 0 {
+		t.Error("fixed has a variable element")
+	}
+	if combined("rest")&tsapi.ElementFlagsRest == 0 {
+		t.Error("rest has no rest element")
+	}
+}
+
+func TestIsSourceFileDefaultLibrary_counts_declaration_files_with_no_default_lib(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json": `{"compilerOptions": {"lib": ["es2022"]}, "include": ["a.ts", "own.d.ts", "plain.d.ts"]}`,
+		"a.ts":          "export const a = 1;\n",
+		"own.d.ts":      "/// <reference no-default-lib=\"true\"/>\ninterface Own {}\n",
+		"plain.d.ts":    "interface Plain {}\n",
+	})
+	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: dir + "/tsconfig.json"})
+	if program == nil {
+		t.Fatalf("no program: %v", diags)
+	}
+	libs := 0
+	for _, file := range program.SourceFiles() {
+		if tsapi.IsBundledLibFile(file.FileName()) && program.IsSourceFileDefaultLibrary(file) {
+			libs++
+		}
+	}
+	if libs == 0 {
+		t.Error("no lib file is a default library")
+	}
+	for name, want := range map[string]bool{"a.ts": false, "own.d.ts": true, "plain.d.ts": false} {
+		if got := program.IsSourceFileDefaultLibrary(program.SourceFile(dir + "/" + name)); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestTypePredicate_gives_its_kind_and_parameter_index(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json": `{"compilerOptions": {"strict": true, "lib": ["es2022"]}, "include": ["a.ts"]}`,
+		"a.ts":          "declare function assertTruthy(a: number, b: unknown): asserts b;\ndeclare function isString(x: unknown): x is string;\nassertTruthy(1, 2);\nisString(3);\n",
+	})
+	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: dir + "/tsconfig.json"})
+	if program == nil {
+		t.Fatalf("no program: %v", diags)
+	}
+	file := program.SourceFile(dir + "/a.ts")
+	c, release := program.Checker(file)
+	defer release()
+	predicateOf := func(name string) *tsapi.TypePredicate {
+		call := find(file, tsapi.KindCallExpression, name+"("+map[string]string{"assertTruthy": "1, 2", "isString": "3"}[name]+")")
+		return c.GetTypePredicateOfSignature(c.GetResolvedSignature(call))
+	}
+	asserts := predicateOf("assertTruthy")
+	if asserts == nil || asserts.Kind() != tsapi.TypePredicateKindAssertsIdentifier || asserts.ParameterIndex() != 1 || asserts.Type() != nil {
+		t.Errorf("assertTruthy: %+v", asserts)
+	}
+	guard := predicateOf("isString")
+	if guard == nil || guard.Kind() != tsapi.TypePredicateKindIdentifier || guard.ParameterIndex() != 0 || c.TypeToString(guard.Type()) != "string" {
+		t.Errorf("isString: %+v", guard)
+	}
+}
+
+func TestNewProgram_replaces_bundled_lib_files_with_LibFiles(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json": `{"compilerOptions": {"lib": ["es5"]}, "include": ["a.ts"]}`,
+		"a.ts":          "export const r = replaced;\n",
+	})
+	const es5 = `/// <reference no-default-lib="true"/>
+interface Array<T> { length: number; [n: number]: T; }
+interface Boolean {}
+interface CallableFunction {}
+interface Function {}
+interface IArguments {}
+interface NewableFunction {}
+interface Number {}
+interface Object {}
+interface RegExp {}
+interface String {}
+declare const replaced: number;
+`
+	cache := tsapi.NewSourceFileCache(tsapi.IsBundledLibFile)
+	var gotLib []string
+	build := func(libFiles func(*tsapi.CompilerOptions) map[string]string) *tsapi.Program {
+		program, diags := tsapi.NewProgram(tsapi.ProgramOptions{
+			ConfigFile:    dir + "/tsconfig.json",
+			Cache:         cache,
+			AdjustOptions: func(o *tsapi.CompilerOptions) { o.Strict = tsapi.TSTrue },
+			LibFiles:      libFiles,
+		})
+		if program == nil {
+			t.Fatalf("no program: %v", diags)
+		}
+		return program
+	}
+	replaced := build(func(o *tsapi.CompilerOptions) map[string]string {
+		gotLib = o.Lib
+		if o.Strict != tsapi.TSTrue {
+			t.Error("LibFiles was called before AdjustOptions")
+		}
+		return map[string]string{"lib.es5.d.ts": es5}
+	})
+	bundled := build(nil)
+	if len(gotLib) != 1 || gotLib[0] != "lib.es5.d.ts" {
+		t.Errorf("LibFiles got lib %v", gotLib)
+	}
+	es5File := func(p *tsapi.Program) *tsapi.SourceFile {
+		for _, f := range p.SourceFiles() {
+			if tsapi.IsBundledLibFile(f.FileName()) && strings.HasSuffix(f.FileName(), "/lib.es5.d.ts") {
+				return f
+			}
+		}
+		return nil
+	}
+	if f := es5File(replaced); f == nil || f.Text() != es5 {
+		t.Error("the program with LibFiles does not have the replacement lib.es5.d.ts")
+	} else if !replaced.IsSourceFileDefaultLibrary(f) {
+		t.Error("the replacement is not a default lib file")
+	}
+	if f := es5File(bundled); f == nil || f.Text() == es5 || !strings.Contains(f.Text(), "interface ReadonlyArray<T>") {
+		t.Error("the program without LibFiles does not have the bundled lib.es5.d.ts")
+	}
+	typeOfR := func(p *tsapi.Program) string {
+		file := p.SourceFile(dir + "/a.ts")
+		c, release := p.Checker(file)
+		defer release()
+		return c.TypeToString(c.GetTypeAtLocation(find(file, tsapi.KindIdentifier, "r")))
+	}
+	if got := typeOfR(replaced); got != "number" {
+		t.Errorf("type of r with the replacement: %s", got)
+	}
+	if got := typeOfR(bundled); got != "any" {
+		t.Errorf("type of r with the bundled lib: %s", got)
+	}
+}

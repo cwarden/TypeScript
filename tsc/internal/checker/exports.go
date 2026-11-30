@@ -357,3 +357,30 @@ func (c *Checker) CompareSymbols(s1, s2 *ast.Symbol) int {
 func (c *Checker) GetModifiersTypeFromMappedType(t *Type) *Type {
 	return c.getModifiersTypeFromMappedType(t)
 }
+
+func (c *Checker) GetAwaitedType(t *Type) *Type {
+	return c.getAwaitedType(t)
+}
+
+// ThisType is the `this` type of a class or interface, TypeScript's
+// InterfaceType.thisType; nil if it has none.
+func (t *InterfaceType) ThisType() *Type {
+	return t.thisType
+}
+
+// Node returns the conditional type node that a conditional type was
+// created from (TypeScript's type.root.node).
+func (t *ConditionalType) Node() *ast.Node {
+	return t.root.node.AsNode()
+}
+
+// The fields of a mapped type as the checker has computed them so far:
+// TypeScript's type.typeParameter, type.constraintType, type.nameType and
+// type.templateType, which the checker sets when it first needs them
+// (resolveMappedTypeMembers sets the type parameter and the constraint
+// type of the type it resolves, and the name and template types of the
+// type's target). nil if not computed yet.
+func (t *MappedType) TypeParameterField() *Type  { return t.typeParameter }
+func (t *MappedType) ConstraintTypeField() *Type { return t.constraintType }
+func (t *MappedType) NameTypeField() *Type       { return t.nameType }
+func (t *MappedType) TemplateTypeField() *Type   { return t.templateType }
