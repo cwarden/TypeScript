@@ -353,3 +353,7 @@ func (c *Checker) GetWidenedType(t *Type) *Type {
 func (c *Checker) CompareSymbols(s1, s2 *ast.Symbol) int {
 	return c.compareSymbols(s1, s2)
 }
+
+func (c *Checker) GetModifiersTypeFromMappedType(t *Type) *Type {
+	return c.getModifiersTypeFromMappedType(t)
+}

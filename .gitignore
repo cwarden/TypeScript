@@ -42,6 +42,7 @@ scripts/**/*.js
 scripts/**/*.js.map
 coverage/
 internal/
+!tsc/pkg/tsapi/internal/
 **/.DS_Store
 .settings
 **/.vs
