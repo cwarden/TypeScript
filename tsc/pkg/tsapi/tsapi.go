@@ -23,6 +23,7 @@ import (
 	"github.com/microsoft/typescript-go/internal/ast"
 	"github.com/microsoft/typescript-go/internal/bundled"
 	"github.com/microsoft/typescript-go/internal/checker"
+	"github.com/microsoft/typescript-go/internal/collections"
 	"github.com/microsoft/typescript-go/internal/compiler"
 	"github.com/microsoft/typescript-go/internal/core"
 	"github.com/microsoft/typescript-go/internal/diagnostics"
@@ -201,13 +202,78 @@ func NewProgram(options ProgramOptions) (*Program, []*Diagnostic) {
 // in the configuration do not stop it; they are in the diagnostics. An
 // unreadable configuration file gives nil options and its diagnostics.
 func ReadConfig(configFile string) (*CompilerOptions, []*Diagnostic) {
+	config, diags := ParseConfig(configFile)
+	if config == nil {
+		return nil, diags
+	}
+	return config.CompilerOptions(), diags
+}
+
+// Config is a parsed tsconfig.json: what TypeScript's language service
+// reads of a configuration (its ParsedCommandLine) before it builds the
+// configuration's program.
+type Config struct {
+	config *tsoptions.ParsedCommandLine
+}
+
+// ParseConfig parses a tsconfig.json as NewProgram does, following
+// "extends" and matching "files", "include" and "exclude" against the file
+// system, without parsing a source file. Errors in the configuration do
+// not stop it; they are in the diagnostics. An unreadable configuration
+// file gives a nil Config and its diagnostics.
+func ParseConfig(configFile string) (*Config, []*Diagnostic) {
 	configFile = tspath.NormalizePath(configFile)
 	host := compiler.NewCompilerHost(tspath.GetDirectoryPath(configFile), bundled.WrapFS(cachedvfs.From(osvfs.FS())), bundled.LibPath(), nil, nil)
 	config, diags := tsoptions.GetParsedCommandLineOfConfigFile(configFile, &core.CompilerOptions{}, nil, host, nil)
 	if config == nil {
 		return nil, diags
 	}
-	return config.CompilerOptions(), append(diags, config.GetConfigFileParsingDiagnostics()...)
+	return &Config{config: config}, append(diags, config.GetConfigFileParsingDiagnostics()...)
+}
+
+// CompilerOptions returns the configuration's compiler options.
+func (c *Config) CompilerOptions() *CompilerOptions {
+	return c.config.CompilerOptions()
+}
+
+// FileNames returns the files that the configuration names, in the
+// compiler's order: those of "files", then those that "include" matches
+// and "exclude" does not. They are the root files of the configuration's
+// program (Program.RootFileNames).
+func (c *Config) FileNames() []string {
+	return c.config.FileNames()
+}
+
+// HasReferences reports whether the configuration has a "references"
+// property, which TypeScript's isSolutionConfig reads: a configuration
+// with one and no files is a solution. "references" is not inherited
+// through "extends".
+func (c *Config) HasReferences() bool {
+	raw, ok := c.config.Raw.(*collections.OrderedMap[string, any])
+	return ok && raw.Has("references")
+}
+
+// ProjectReference is an entry of a configuration's "references".
+type ProjectReference struct {
+	// Path is the entry's path, absolute and normalized.
+	Path string
+	// ConfigFile is the configuration file that the entry names: Path when
+	// it ends in .json, otherwise Path's tsconfig.json.
+	ConfigFile string
+	// Circular is the entry's "circular" property. TypeScript 7 has no
+	// "prepend".
+	Circular bool
+}
+
+// ProjectReferences returns the configuration's project references, in
+// the order of "references".
+func (c *Config) ProjectReferences() []ProjectReference {
+	refs := c.config.ProjectReferences()
+	result := make([]ProjectReference, len(refs))
+	for i, ref := range refs {
+		result[i] = ProjectReference{Path: ref.Path, ConfigFile: core.ResolveProjectReferencePath(ref), Circular: ref.Circular}
+	}
+	return result
 }
 
 // ConfigDiagnostics returns the errors of the configuration file.
@@ -271,6 +337,18 @@ func hasNoDefaultLib(file *SourceFile) bool {
 		}
 	}
 	return false
+}
+
+// IsSourceOfProjectReferenceRedirect is TypeScript's
+// program.isSourceOfProjectReferenceRedirect: whether a file is in the file
+// list of a configuration that the program's configuration references,
+// directly or through the references of those configurations. The program
+// reads such a file from its source rather than from the referenced
+// project's declaration output (NewProgram sets
+// UseSourceOfProjectReference), unless the configuration sets
+// disableSourceOfProjectReferenceRedirect, which makes it false.
+func (p *Program) IsSourceOfProjectReferenceRedirect(fileName string) bool {
+	return p.program.IsSourceFromProjectReference(tspath.ToPath(fileName, p.program.GetCurrentDirectory(), p.program.UseCaseSensitiveFileNames()))
 }
 
 // IsSourceFileFromExternalLibrary reports whether a file was found by

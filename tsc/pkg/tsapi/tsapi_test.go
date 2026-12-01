@@ -171,6 +171,85 @@ func TestReadConfig_without_a_configuration_file_returns_its_diagnostics(t *test
 	}
 }
 
+func TestParseConfig_gives_the_file_list_of_a_configuration_and_its_base(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"base.json":     `{"include": ["src"], "exclude": ["src/skip.ts"]}`,
+		"tsconfig.json": `{"extends": "./base.json", "files": ["main.ts"]}`,
+		"main.ts":       "export const m = 1;\n",
+		"src/a.ts":      "export const a = 1;\n",
+		"src/skip.ts":   "export const s = 1;\n",
+		"other/b.ts":    "export const b = 1;\n",
+	})
+	config, diags := tsapi.ParseConfig(dir + "/tsconfig.json")
+	if config == nil {
+		t.Fatalf("no config: %v", diags)
+	}
+	want := dir + "/main.ts," + dir + "/src/a.ts"
+	if got := strings.Join(config.FileNames(), ","); got != want {
+		t.Errorf("file names %s, want %s", got, want)
+	}
+	if config.HasReferences() || len(config.ProjectReferences()) != 0 {
+		t.Errorf("references %v", config.ProjectReferences())
+	}
+}
+
+func TestParseConfig_gives_the_references_of_a_solution_in_order(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json":     `{"files": [], "references": [{"path": "./lib"}, {"path": "./tsconfig.app.json", "circular": true}]}`,
+		"lib/tsconfig.json": `{"compilerOptions": {"composite": true}, "include": ["*.ts"]}`,
+		"lib/l.ts":          "export const l = 1;\n",
+		"tsconfig.app.json": `{"include": ["app"]}`,
+	})
+	config, diags := tsapi.ParseConfig(dir + "/tsconfig.json")
+	if config == nil {
+		t.Fatalf("no config: %v", diags)
+	}
+	if !config.HasReferences() || len(config.FileNames()) != 0 {
+		t.Errorf("has references %v, files %v", config.HasReferences(), config.FileNames())
+	}
+	want := []tsapi.ProjectReference{
+		{Path: dir + "/lib", ConfigFile: dir + "/lib/tsconfig.json"},
+		{Path: dir + "/tsconfig.app.json", ConfigFile: dir + "/tsconfig.app.json", Circular: true},
+	}
+	if got := config.ProjectReferences(); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("references %+v, want %+v", got, want)
+	}
+}
+
+func TestParseConfig_does_not_inherit_references_through_extends(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"base.json":         `{"references": [{"path": "./lib"}]}`,
+		"tsconfig.json":     `{"extends": "./base.json", "files": []}`,
+		"lib/tsconfig.json": `{"compilerOptions": {"composite": true}}`,
+	})
+	config, diags := tsapi.ParseConfig(dir + "/tsconfig.json")
+	if config == nil {
+		t.Fatalf("no config: %v", diags)
+	}
+	if config.HasReferences() || len(config.ProjectReferences()) != 0 {
+		t.Errorf("has references %v, references %v", config.HasReferences(), config.ProjectReferences())
+	}
+}
+
+func TestProgram_reports_the_files_of_referenced_projects_as_sources_of_project_reference_redirects(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"tsconfig.json":     `{"include": ["app"], "references": [{"path": "./lib"}]}`,
+		"app/a.ts":          "import { l } from '../lib/l';\nexport const a = l;\n",
+		"lib/tsconfig.json": `{"compilerOptions": {"composite": true}, "include": ["*.ts"]}`,
+		"lib/l.ts":          "export const l = 1;\n",
+	})
+	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: dir + "/tsconfig.json"})
+	if program == nil {
+		t.Fatalf("no program: %v", diags)
+	}
+	if !program.IsSourceOfProjectReferenceRedirect(dir + "/lib/l.ts") {
+		t.Error("lib/l.ts is the source of a project reference")
+	}
+	if program.IsSourceOfProjectReferenceRedirect(dir + "/app/a.ts") {
+		t.Error("app/a.ts is a file of the program's own configuration")
+	}
+}
+
 func TestNewProgram_without_a_configuration_file_returns_its_diagnostics(t *testing.T) {
 	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: t.TempDir() + "/tsconfig.json"})
 	if program != nil || len(diags) == 0 {
