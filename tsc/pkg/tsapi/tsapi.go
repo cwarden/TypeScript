@@ -71,6 +71,27 @@ type (
 // CompilerOptions are the compiler options of a program.
 type CompilerOptions = core.CompilerOptions
 
+// ScriptTarget is the type of the target compiler option.
+type ScriptTarget = core.ScriptTarget
+
+// ScriptTarget values. ScriptTargetNone is an unset target.
+const (
+	ScriptTargetNone   = core.ScriptTargetNone
+	ScriptTargetES5    = core.ScriptTargetES5
+	ScriptTargetES2015 = core.ScriptTargetES2015
+	ScriptTargetES2016 = core.ScriptTargetES2016
+	ScriptTargetES2017 = core.ScriptTargetES2017
+	ScriptTargetES2018 = core.ScriptTargetES2018
+	ScriptTargetES2019 = core.ScriptTargetES2019
+	ScriptTargetES2020 = core.ScriptTargetES2020
+	ScriptTargetES2021 = core.ScriptTargetES2021
+	ScriptTargetES2022 = core.ScriptTargetES2022
+	ScriptTargetES2023 = core.ScriptTargetES2023
+	ScriptTargetES2024 = core.ScriptTargetES2024
+	ScriptTargetES2025 = core.ScriptTargetES2025
+	ScriptTargetESNext = core.ScriptTargetESNext
+)
+
 // Tristate is the type of boolean compiler options, which may be unset.
 type Tristate = core.Tristate
 
@@ -173,6 +194,20 @@ func NewProgram(options ProgramOptions) (*Program, []*Diagnostic) {
 		UseSourceOfProjectReference: true,
 	})
 	return &Program{program: program, config: config}, nil
+}
+
+// ReadConfig returns the compiler options of a tsconfig.json, following
+// "extends", as NewProgram reads them, without building a program. Errors
+// in the configuration do not stop it; they are in the diagnostics. An
+// unreadable configuration file gives nil options and its diagnostics.
+func ReadConfig(configFile string) (*CompilerOptions, []*Diagnostic) {
+	configFile = tspath.NormalizePath(configFile)
+	host := compiler.NewCompilerHost(tspath.GetDirectoryPath(configFile), bundled.WrapFS(cachedvfs.From(osvfs.FS())), bundled.LibPath(), nil, nil)
+	config, diags := tsoptions.GetParsedCommandLineOfConfigFile(configFile, &core.CompilerOptions{}, nil, host, nil)
+	if config == nil {
+		return nil, diags
+	}
+	return config.CompilerOptions(), append(diags, config.GetConfigFileParsingDiagnostics()...)
 }
 
 // ConfigDiagnostics returns the errors of the configuration file.

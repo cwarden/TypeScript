@@ -141,6 +141,36 @@ func TestNewProgram_reports_configuration_errors_and_builds_the_program(t *testi
 	}
 }
 
+func TestReadConfig_reads_the_options_of_a_tsconfig_and_its_base(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"base.json":     `{"compilerOptions": {"target": "es2020", "jsxFactory": "h"}}`,
+		"tsconfig.json": `{"extends": "./base.json", "compilerOptions": {"lib": ["es2019", "DOM"], "unknownOption": true}}`,
+	})
+	options, diags := tsapi.ReadConfig(dir + "/tsconfig.json")
+	if options == nil {
+		t.Fatalf("no options: %v", diags)
+	}
+	if options.Target != tsapi.ScriptTargetES2020 {
+		t.Errorf("target %v", options.Target)
+	}
+	if strings.Join(options.Lib, ",") != "lib.es2019.d.ts,lib.dom.d.ts" {
+		t.Errorf("lib %v", options.Lib)
+	}
+	if options.JsxFactory != "h" {
+		t.Errorf("jsxFactory %q", options.JsxFactory)
+	}
+	if len(diags) == 0 {
+		t.Error("no diagnostic for the unknown option")
+	}
+}
+
+func TestReadConfig_without_a_configuration_file_returns_its_diagnostics(t *testing.T) {
+	options, diags := tsapi.ReadConfig(t.TempDir() + "/tsconfig.json")
+	if options != nil || len(diags) == 0 {
+		t.Errorf("options %v, diagnostics %v", options, diags)
+	}
+}
+
 func TestNewProgram_without_a_configuration_file_returns_its_diagnostics(t *testing.T) {
 	program, diags := tsapi.NewProgram(tsapi.ProgramOptions{ConfigFile: t.TempDir() + "/tsconfig.json"})
 	if program != nil || len(diags) == 0 {
